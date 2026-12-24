@@ -77,6 +77,7 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
   onEdit,
   language = 'en',
   isVisible = true,
+  compact = false,
   reduceMotion = false,
 }) {
   const t = translations[language] ?? translations.en;
@@ -204,6 +205,7 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
     }
     return `${completedSubtasks}/${totalSubtasks}`;
   }, [completedSubtasks, progressKey, task, totalSubtasks]);
+  const occurrenceTime = useMemo(() => getTaskTimeForOccurrence(task, dateKey), [task, dateKey]);
   const finishedMilestone = useMemo(
     () => getTaskFinishedMilestoneForDate(task, progressKey),
     [progressKey, task]
@@ -615,7 +617,7 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
   ]);
 
   return (
-    <View style={[styles.swipeableWrapper, { zIndex: isOpen ? 10 : 1 }]}>
+    <View style={[styles.swipeableWrapper, compact && { marginBottom: 9 }, { zIndex: isOpen ? 10 : 1 }]}>
       <View style={styles.swipeableActions}>
         <TouchableOpacity
           style={[styles.swipeActionButton, styles.swipeActionCopy]}
@@ -653,6 +655,7 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
         {...panResponder.panHandlers}
         style={[
           styles.taskCard,
+          compact && { paddingVertical: 6, paddingHorizontal: 12, elevation: 1, shadowOpacity: 0.05, borderRadius: 16 },
           {
             backgroundColor: backgroundColor || '#fff',
             borderColor,
@@ -708,7 +711,7 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
             </Svg>
           </Animated.View>
         ) : null}
-        <View style={styles.taskCardMain}>
+        <View style={[styles.taskCardMain, compact && { minHeight: 48 }]}>
         <Pressable style={styles.taskCardContent} onPress={handlePress}>
           <View style={styles.taskInfo}>
             <StreakRing
@@ -720,11 +723,11 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
                 {task.customImage && !hasImageError ? (
                   <Image
                     source={{ uri: task.customImage }}
-                    style={styles.taskEmojiImage}
+                    style={[styles.taskEmojiImage, compact && { width: 36, height: 36, borderRadius: 18 }]}
                     onError={() => setHasImageError(true)}
                   />
                 ) : (
-                  <Text style={styles.taskEmoji}>{task.emoji || FALLBACK_EMOJI}</Text>
+                  <Text style={[styles.taskEmoji, compact && { fontSize: 27 }]}>{task.emoji || FALLBACK_EMOJI}</Text>
                 )}
               </IconShine>
             </StreakRing>
@@ -740,13 +743,13 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
                   {definitionChangeLabel}
                 </Text>
               ) : null}
-              <View style={styles.taskTimeRow}>
-                <Text style={styles.taskTime} numberOfLines={1}>
-                  {formatTaskTime(getTaskTimeForOccurrence(task, dateKey), {
+              {(!compact || occurrenceTime?.specified || finishedMilestone) && <View style={styles.taskTimeRow}>
+                {(!compact || occurrenceTime?.specified) && <Text style={styles.taskTime} numberOfLines={1}>
+                  {formatTaskTime(occurrenceTime, {
                     language,
                     anytimeLabel: t.sheet.anytime,
                   })}
-                </Text>
+                </Text>}
                 <FinishedMilestoneBadge
                   value={finishedMilestone}
                   message={finishedMilestoneMessage}
@@ -758,7 +761,7 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
                   )}
                   style={styles.finishedMilestoneBadge}
                 />
-              </View>
+              </View>}
               {totalLabel ? (
                 <View style={styles.taskMetaRow}>
                   <View style={[styles.taskSubtaskSummary, styles.taskSubtaskSummaryInline]}>
@@ -794,8 +797,9 @@ const SwipeableTaskCard = React.memo(function SwipeableTaskCard({
         ) : null}
         {!isReminder && (
           <View style={[styles.taskToggleGroup, styles.taskToggleGroupAboveIce]}>
-            <Animated.View style={checkPunchStyle}>
+            <Animated.View style={[checkPunchStyle, { padding: 8 }]}>
             <Pressable
+              hitSlop={8}
               onPress={handleTogglePress}
               onLongPress={handleToggleLongPress}
               delayLongPress={350}

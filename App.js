@@ -37,6 +37,7 @@ import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
+  addDays,
   addMonths as addMonthsDateFns,
   eachDayOfInterval,
   endOfMonth,
@@ -157,6 +158,8 @@ import SettingsSheet from './components/SettingsSheet';
 import PerformanceChart from './components/PerformanceChart';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import UndoSnackbar from './components/UndoSnackbar';
+import { focusPriorityForDate, selectTodayRows } from './domain/todayModes';
+import TodayModes, { useVisibleCards } from './components/TodayModes';
 import DiscoverScreen from './components/DiscoverScreen';
 import MetricsScreen from './components/MetricsScreen';
 import { normalizeMetricWorkspace } from './domain/metricWorkspace';
@@ -390,6 +393,7 @@ if (NOTIFICATIONS_SUPPORTED) {
 
 function ScheduleApp() {
   const [userSettings, setUserSettings] = useState(DEFAULT_USER_SETTINGS);
+  const [todayMode, setTodayMode] = useState('all');
   const [activeTab, setActiveTab] = useState(DEFAULT_USER_SETTINGS.activeTab);
   // Aba calendar tem dois modos: grade de meses ou feed de reflexões.
   const [calendarViewMode, setCalendarViewMode] = useState('calendar');
@@ -1382,11 +1386,11 @@ function ScheduleApp() {
     });
 
     const sorted = [...incomplete, ...completed];
-    prepareTaskReorderOffsets(sorted.map((task) => getTaskListKey(task)));
+    if (todayMode === 'all') prepareTaskReorderOffsets(sorted.map((task) => getTaskListKey(task)));
     return sorted;
     // settlingTick só força a reordenação quando uma espera termina.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prepareTaskReorderOffsets, selectedDateKey, settlingTick, visibleTasksForSelectedDay]);
+  }, [prepareTaskReorderOffsets, selectedDateKey, settlingTick, visibleTasksForSelectedDay, todayMode]);
   const resetTaskReorderAnimation = useCallback((taskId) => {
     const nextGeneration = (taskReorderGenerationsRef.current.get(taskId) ?? 0) + 1;
     taskReorderGenerationsRef.current.set(taskId, nextGeneration);
@@ -1501,12 +1505,20 @@ function ScheduleApp() {
       }),
     [selectedDateKey, sortedVisibleTasksForSelectedDay]
   );
+  const compactCards = userSettings.compactCards !== false;
+  const { visibleKeys, onViewableItemsChanged } = useVisibleCards();
+  const focusPriority = userSettings.focusPriority;
+  const priorityId = focusPriorityForDate(focusPriority, selectedDateKey);
+  const todayRows = useMemo(
+    () => selectTodayRows(visibleTasksWithStats, todayMode, priorityId),
+    [todayMode, visibleTasksWithStats, priorityId]
+  );
   const visibleTaskOrder = useMemo(
-    () => sortedVisibleTasksForSelectedDay.map((task) => getTaskListKey(task)),
-    [sortedVisibleTasksForSelectedDay]
+    () => todayRows.map(getTaskListKey),
+    [todayRows]
   );
   const visibleTaskOrderKey = visibleTaskOrder.join(':');
-  const visibleTaskOrderContext = `${selectedDateKey}:${selectedTagFilter}`;
+  const visibleTaskOrderContext = `${selectedDateKey}:${selectedTagFilter}:${todayMode}:${compactCards}`;
 
   useLayoutEffect(() => {
     const contextChanged = taskPositionContextRef.current !== visibleTaskOrderContext;
@@ -4139,14 +4151,27 @@ function ScheduleApp() {
   // referências fixas + cache de identidade das tasks = React.memo efetivo,
   // só o card tocado re-renderiza ao completar/ajustar.
   const handleCardPress = useCallback((task) => setActiveTaskId(task.id), []);
+  const [lastFocusAction, setLastFocusAction] = useState(null);
+  useEffect(() => {
+    if (!lastFocusAction) return undefined;
+    const timer = setTimeout(() => setLastFocusAction(null), 6000);
+    return () => clearTimeout(timer);
+  }, [lastFocusAction]);
+  const undoRow = lastFocusAction && activeTab === 'today' && todayMode !== 'all' &&
+    lastFocusAction.date === selectedDateKey && visibleTasksWithStats.find(row =>
+      getTaskListKey(row) === lastFocusAction.key && row.completed);
   const handleCardToggle = useCallback(
-    (task) =>
+    (task) => {
+      if (todayMode !== 'all' && !task.completed) {
+        setLastFocusAction({ key: getTaskListKey(task), date: selectedDateKey });
+      }
       handleToggleTaskCompletion(
         task.id,
         selectedDateKey,
         getTaskOccurrenceKey(task, selectedDateKey)
-      ),
-    [handleToggleTaskCompletion, selectedDateKey]
+      );
+    },
+    [handleToggleTaskCompletion, selectedDateKey, todayMode]
   );
   const handleCardQuantumDelta = useCallback(
     (task, direction, amount) =>
@@ -4228,13 +4253,16 @@ function ScheduleApp() {
         onCopy={handleCardCopy}
         onArchive={handleCardArchive}
         language={language}
-        isVisible={activeTab === 'today'}
+        compact={compactCards}
+        isVisible={activeTab === 'today' && !!visibleKeys?.has(getTaskListKey(task))}
         reduceMotion={prefersReducedMotion}
         onEdit={handleCardEdit}
       />
     ),
     [
       activeTab,
+      compactCards,
+      visibleKeys,
       handleCardArchive,
       handleCardCopy,
       handleCardEdit,
@@ -4526,7 +4554,8 @@ function ScheduleApp() {
         >
           {activeTab === 'today' ? (
             <FlatList
-              data={visibleTasksWithStats}
+              data={todayRows}
+              onViewableItemsChanged={onViewableItemsChanged}
               renderItem={renderTodayTask}
               CellRendererComponent={renderTodayCell}
               keyExtractor={(task) => getTaskListKey(task)}
@@ -4542,12 +4571,21 @@ function ScheduleApp() {
               removeClippedSubviews={false}
               ListHeaderComponent={
                 <>
-              <Animated.View style={[styles.todayHeader, todayPageTransitionStyle]}>
+              <Animated.View style={[styles.todayHeader, todayPageTransitionStyle, compactCards && { marginBottom: 10 }]}>
                 <Text style={styles.todayDateEyebrow}>{selectedDateEyebrow}</Text>
-                <Text style={styles.todayTitle}>{selectedDateLabel}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={[styles.todayTitle, { flexShrink: 1 }]}>{selectedDateLabel}</Text>
+                  {compactCards && scorableTasksForSelectedDate.length > 0 && (
+                    <Text style={styles.todayProgressPctInProgress} accessibilityLabel={t.today.completedProgress
+                      .replace('{completed}', String(completedTaskCount))
+                      .replace('{total}', String(scorableTasksForSelectedDate.length))}>
+                      {completedTaskCount}/{scorableTasksForSelectedDate.length} · {selectedDayProgressPercent}%
+                    </Text>
+                  )}
+                </View>
                 {scorableTasksForSelectedDate.length > 0 && (
                   <>
-                    <View style={styles.todayProgressRow}>
+                    {!compactCards && <View style={styles.todayProgressRow}>
                       <Text
                         style={[
                           styles.todaySubtitle,
@@ -4572,7 +4610,7 @@ function ScheduleApp() {
                       >
                         {selectedDayProgressPercent}%
                       </Text>
-                    </View>
+                    </View>}
                     <View style={styles.todayProgressTrack}>
                       <View
                         style={[
@@ -4716,6 +4754,8 @@ function ScheduleApp() {
                   </ScrollView>
                 </Animated.View>
               )}
+                <TodayModes language={language} mode={todayMode} onMode={setTodayMode}
+                  compact={compactCards} onCompact={() => updateUserSettings({ compactCards: !compactCards })} />
                 </>
               }
               ListEmptyComponent={
@@ -4730,7 +4770,7 @@ function ScheduleApp() {
                       <Ionicons name="calendar-clear-outline" size={emptyStateIconSize} color="#3c2ba7" />
                     </View>
                     <Text style={styles.emptyState}>
-                      {selectedTagFilter === 'all' ? t.today.emptyDay : t.today.emptyDayTag}
+                      {visibleTasksWithStats.length ? (language === 'pt' ? 'Nenhuma pendência nesta seleção.' : 'Nothing pending in this selection.') : selectedTagFilter === 'all' ? t.today.emptyDay : t.today.emptyDayTag}
                     </Text>
                   </View>
                 </Animated.View>
@@ -4939,6 +4979,10 @@ function ScheduleApp() {
               language={language}
               onOpenNotes={() => setIsNotesOpen(true)}
               onOpenMetrics={() => setIsMetricsOpen(true)}
+              onReview={() => setLocalSummaryOpen(true)}
+              onReflect={() => handleEditReflectionForDate(todayKey)}
+              hasReflection={!isDiaryPrivacyEnabled && !!dayMoods?.[todayKey]}
+              widgetCount={userSettings.discoverMetrics?.widgets?.length ?? 0}
             />
           )}
           {isCalendarTabActive ? (
@@ -5364,10 +5408,14 @@ function ScheduleApp() {
       </View>
       {!isProfileTasksOpen ? (
         <UndoSnackbar
-          message={pendingTaskDeletionMessage ?? pendingTaskArchiveMessage}
+          message={pendingTaskDeletionMessage ?? pendingTaskArchiveMessage ??
+            (undoRow ? (language === 'pt' ? 'Tarefa concluída' : 'Task completed') : null)}
           actionLabel={t.common.undo}
           onAction={
-            pendingTaskDeletion ? handleUndoTaskDeletion : handleUndoTaskArchive
+            pendingTaskDeletion ? handleUndoTaskDeletion : pendingTaskArchive ? handleUndoTaskArchive : () => {
+              if (undoRow) handleCardToggle(undoRow);
+              setLastFocusAction(null);
+            }
           }
           bottom={insets.bottom + 112}
         />
@@ -5539,7 +5587,20 @@ function ScheduleApp() {
         language={language}
       />
       <LocalSummaryModal
+        key={isLocalSummaryOpen ? 'review' : 'closed'}
         visible={isLocalSummaryOpen}
+        priorityId={focusPriorityForDate(focusPriority, todayKey)}
+        onPriority={(id) => updateUserSettings({ focusPriority: id == null ? null : {
+          id, start: todayKey, end: getDateKey(addDays(today, 6)),
+        } })}
+        onDay={(date) => {
+          setLocalSummaryOpen(false);
+          setSelectedDate(date);
+          setSelectedTagFilter('all');
+          updateUserSettings({ selectedTagFilter: 'all' });
+          setTodayMode('all');
+          handleChangeTab('today');
+        }}
         tasks={tasks}
         dayMoods={dayMoods}
         referenceDate={today}

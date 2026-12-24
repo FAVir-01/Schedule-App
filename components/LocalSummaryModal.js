@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { format } from 'date-fns';
+import { format, endOfMonth, endOfWeek, subMonths, subWeeks } from 'date-fns';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getDateLocale, translations } from '../constants/i18n';
 import { buildLocalPeriodSummary } from '../utils/localSummaryUtils';
@@ -47,18 +47,29 @@ export default function LocalSummaryModal({
   tasks,
   dayMoods,
   referenceDate = new Date(),
+  onDay,
+  priorityId,
+  onPriority,
   language = 'en',
   onClose,
 }) {
   const [period, setPeriod] = useState('weekly');
+  const [offset, setOffset] = useState(0);
+  const reviewDate = useMemo(() => {
+    if (!offset) return referenceDate;
+    return period === 'weekly'
+      ? endOfWeek(subWeeks(referenceDate, offset), { weekStartsOn: 1 })
+      : endOfMonth(subMonths(referenceDate, offset));
+  }, [period, referenceDate, offset]);
+  const pt = language === 'pt';
   const translation = translations[language] ?? translations.en;
   const labels = translation.localSummary;
   const locale = getDateLocale(language);
   const summary = useMemo(
     () => visible
-      ? buildLocalPeriodSummary({ tasks, dayMoods, period, referenceDate })
+      ? buildLocalPeriodSummary({ tasks, dayMoods, period, referenceDate: reviewDate })
       : null,
-    [dayMoods, period, referenceDate, tasks, visible]
+    [dayMoods, period, reviewDate, tasks, visible]
   );
 
   if (!visible) {
@@ -155,7 +166,7 @@ export default function LocalSummaryModal({
                   localStyles.periodButton,
                   selected && localStyles.periodButtonSelected,
                 ]}
-                onPress={() => setPeriod(option)}
+                onPress={() => { setPeriod(option); setOffset(0); }}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
               >
@@ -172,6 +183,20 @@ export default function LocalSummaryModal({
           })}
         </View>
 
+        <View style={localStyles.reviewNav}>
+          <Pressable style={localStyles.arrow} accessibilityRole="button"
+            accessibilityLabel={pt ? 'Período anterior' : 'Previous period'} onPress={() => setOffset(value => value + 1)}>
+            <Ionicons name="chevron-back" size={21} color="#4130aa" />
+          </Pressable>
+          <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={() => setOffset(0)}>
+            <Text style={localStyles.navLabel}>{format(current.startDate, 'd MMM', { locale })} – {format(current.endDate, 'd MMM yyyy', { locale })}</Text>
+            {!!offset && <Text style={localStyles.navLabel}>{pt ? 'Voltar ao atual' : 'Back to current'}</Text>}
+          </Pressable>
+          <Pressable style={localStyles.arrow} accessibilityRole="button" disabled={!offset}
+            accessibilityLabel={pt ? 'Próximo período' : 'Next period'} onPress={() => setOffset(value => Math.max(0, value - 1))}>
+            <Ionicons name="chevron-forward" size={21} color={offset ? '#4130aa' : '#aaaab9'} />
+          </Pressable>
+        </View>
         <ScrollView
           style={localStyles.scroll}
           contentContainerStyle={localStyles.scrollContent}
@@ -198,6 +223,26 @@ export default function LocalSummaryModal({
             </View>
           </View>
 
+          {period === 'weekly' && (
+            <View style={localStyles.rhythm}>
+              <Text style={localStyles.rhythmTitle}>{pt ? 'Ritmo da semana' : 'Weekly rhythm'}</Text>
+              <View style={localStyles.bars}>
+                {current.daily.map(day => (
+                  <Pressable key={day.date.getTime()} style={localStyles.day} accessibilityRole="button"
+                    accessibilityLabel={format(day.date, 'EEEE d MMM', { locale }) + ', ' +
+                      (day.rate == null ? labels.noPlanned : day.completed + '/' + day.planned)}
+                    onPress={() => onDay(day.date)}>
+                    <Text style={localStyles.navLabel}>{day.rate == null ? '–' : Math.round(day.rate) + '%'}</Text>
+                    <View style={localStyles.rail}>
+                      <View style={[localStyles.fill, { height: (day.rate ?? 0) + '%' }]} />
+                    </View>
+                    <Text style={localStyles.navLabel}>{format(day.date, 'EEEEE d', { locale })}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={localStyles.caption}>{pt ? 'Toque em um dia para abrir a agenda. Traço indica dia sem tarefas.' : 'Tap a day to open the schedule. A dash means no tasks.'}</Text>
+            </View>
+          )}
           <View style={localStyles.comparisonCard}>
             <View style={localStyles.comparisonIcon}>
               <Ionicons
@@ -281,6 +326,28 @@ export default function LocalSummaryModal({
             )}
           </View>
 
+          {period === 'weekly' && (priorityId || current.taskSummaries.some(item => item.completed < item.scheduled)) && (
+            <View style={localStyles.rhythm}>
+              <Text style={localStyles.rhythmTitle}>{pt ? 'Foco por 7 dias' : 'Focus for 7 days'}</Text>
+              <Text style={localStyles.caption}>{pt
+                ? 'A partir de hoje, a tarefa escolhida aparece primeiro no modo Foco quando estiver pendente. Horários e metas ficam iguais.'
+                : 'Starting today, the chosen task comes first in Focus when pending. Schedules and goals stay the same.'}</Text>
+              {priorityId != null && (
+                <Pressable style={localStyles.choice} onPress={() => onPriority(null)} accessibilityRole="button">
+                  <Text style={localStyles.navLabel}>{pt ? 'Cancelar prioridade' : 'Clear priority'}</Text>
+                </Pressable>
+              )}
+              {current.taskSummaries.filter(item => item.completed < item.scheduled || item.taskId === priorityId)
+                .sort((a, b) => Number(b.taskId === priorityId) - Number(a.taskId === priorityId))
+                .slice(0, 5).map(item => (
+                  <Pressable key={item.taskId} style={localStyles.choice} accessibilityRole="button"
+                    accessibilityState={{ selected: item.taskId === priorityId }}
+                    onPress={() => onPriority(item.taskId === priorityId ? null : item.taskId)}>
+                    <Text style={localStyles.navLabel}>{item.taskId === priorityId ? '✓ ' : ''}{item.title} · {item.completed}/{item.scheduled}</Text>
+                  </Pressable>
+                ))}
+            </View>
+          )}
           <View style={localStyles.disclosure}>
             <Ionicons name="shield-checkmark-outline" size={18} color="#665bc2" />
             <Text style={localStyles.disclosureText}>{labels.descriptiveNote}</Text>
@@ -292,6 +359,17 @@ export default function LocalSummaryModal({
 }
 
 const localStyles = StyleSheet.create({
+  choice: { marginTop: 8, minHeight: 48, justifyContent: 'center', borderRadius: 14, backgroundColor: '#eeecfa' },
+  reviewNav: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
+  arrow: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  navLabel: { textAlign: 'center', fontSize: 12, fontWeight: '600', color: '#443799' },
+  rhythm: { padding: 14, backgroundColor: '#fff', borderRadius: 20, marginBottom: 12 },
+  rhythmTitle: { fontSize: 17, fontWeight: '700', color: '#211e3c' },
+  bars: { flexDirection: 'row', flexWrap: 'wrap', gap: 2, marginVertical: 12 },
+  day: { minWidth: 36, flexGrow: 1, alignItems: 'center', gap: 6 },
+  rail: { width: 18, height: 72, borderRadius: 7, backgroundColor: '#eeecfa', overflow: 'hidden', justifyContent: 'flex-end' },
+  fill: { backgroundColor: '#5843bf', borderRadius: 7 },
+  caption: { color: '#5e6073', fontSize: 13 },
   safeArea: {
     flex: 1,
     backgroundColor: '#f6f6fb',

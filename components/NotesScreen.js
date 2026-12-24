@@ -5,7 +5,7 @@ import {
   Image,
   Modal,
   Pressable,
-  ScrollView,
+  FlatList,
   Text,
   TextInput,
   View,
@@ -368,7 +368,12 @@ export default function NotesScreen({
             ) : null}
           </View>
 
-          <ScrollView
+          <FlatList
+            data={groups}
+            keyExtractor={group => group.key}
+            initialNumToRender={4}
+            windowSize={5}
+            removeClippedSubviews={false}
             style={styles.notesBody}
             contentContainerStyle={[
               styles.notesListContent,
@@ -376,16 +381,15 @@ export default function NotesScreen({
             ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-          >
-            {groups.length === 0 ? (
+            ListEmptyComponent={(
               <View style={styles.notesEmptyState}>
                 <View style={styles.notesEmptyIcon}>
                   <Ionicons name="document-text-outline" size={27} color="#4938b8" />
                 </View>
                 <Text style={styles.notesEmpty}>{hasNotes ? t.noResults : t.empty}</Text>
               </View>
-            ) : (
-              groups.map((group) => {
+            )}
+            renderItem={({ item: group }) => {
                 const columns = splitIntoMasonryColumns(group.notes);
                 return (
                   <View
@@ -433,9 +437,8 @@ export default function NotesScreen({
                     </View>
                   </View>
                 );
-              })
-            )}
-          </ScrollView>
+            }}
+          />
 
           <Pressable
             style={({ pressed }) => [

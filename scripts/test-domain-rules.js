@@ -3227,10 +3227,35 @@ test('formata mensagens localizadas com os limites aplicados', () => {
   );
 });
 
+test('foco respeita ordem, ocorrencias, lembretes e conclusao sem alterar a lista', () => {
+  const { selectTodayRows } = require('../domain/todayModes');
+  const rows = Object.freeze([
+    { id: 'notice', type: 'reminder' }, { id: 'a' },
+    { id: 'b', completed: true }, { id: 'b', occurrenceId: '2' },
+  ]);
+  assert.equal(selectTodayRows(rows, 'all'), rows);
+  assert.deepEqual(selectTodayRows(rows, 'pending'), [rows[1], rows[3]]);
+  assert.deepEqual(selectTodayRows(rows, 'focus'), [rows[1]]);
+  assert.deepEqual(selectTodayRows(rows, 'focus', 'b'), [rows[3]]);
+  assert.deepEqual(selectTodayRows([rows[0], rows[2]], 'focus'), []);
+});
+
+test('prioridade do foco dura sete dias inclusive na virada do ano', () => {
+  const { focusPriorityForDate } = require('../domain/todayModes');
+  const p = { id: 'b', start: '2026-12-29', end: '2027-01-04' };
+  assert.equal(focusPriorityForDate(p, '2026-12-28'), null);
+  assert.equal(focusPriorityForDate(p, '2026-12-29'), 'b');
+  assert.equal(focusPriorityForDate(p, '2027-01-04'), 'b');
+  assert.equal(focusPriorityForDate(p, '2027-01-05'), null);
+  assert.equal(focusPriorityForDate(null, '2026-12-29'), null);
+});
+
 test('mantem listas extensas virtualizadas na tela principal e no perfil', () => {
   const appSource = fs.readFileSync(path.join(root, 'App.js'), 'utf8');
 
-  assert.equal(appSource.includes('data={visibleTasksWithStats}'), true);
+  assert.match(appSource, /<FlatList\s+data=\{todayRows\}/);
+  const notes = fs.readFileSync(path.join(root, 'components/NotesScreen.js'), 'utf8');
+  assert.match(notes, /<FlatList\s+data=\{groups\}/);
   assert.equal(appSource.includes('renderItem={renderTodayTask}'), true);
   assert.equal(appSource.includes('visibleTasksWithStats.map('), false);
   assert.equal(appSource.includes('data={profileFilterItems}'), true);
